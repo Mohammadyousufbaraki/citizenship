@@ -114,7 +114,7 @@ if(!ST[P.state])P.state='';
 const save=()=>{try{localStorage.setItem('civics128',JSON.stringify(P))}catch{}};
 /* S: the study question now on screen. T: the exam. o = four options, p = the one picked */
 const FIRST=!P.lang&&!Object.keys(P.learned).length&&!Object.keys(P.hard).length;if(!LANGS.some(l=>l[0]===P.lang))P.lang='fa';
-let view='home',S=null,T=null,auto=0;
+let stale=false;let view='home',S=null,T=null,auto=0;
 const right=x=>{if(x.n===30)return newHouse?P.mine[30]||'':x.say;if(!OWN[x.n])return x.say;const m=mine();return m?m.txt?.[x.n]||{23:m.sn[0],29:m.r,61:m.g,62:m.cap}[x.n]||'':''};
 /* every answer that counts for a question */
 const accepted=x=>{const m=OWN[x.n]&&mine();return m&&x.n===23&&!m.txt?m.sn:x.a};
@@ -222,7 +222,7 @@ window.claude?.use?.('dictation').then(d=>{if(!d)return;dict=d;
   d.onPartial(({text})=>listening&&put(heard+' '+text));d.onFinal(({text})=>{if(listening){heard+=' '+text;put(heard)}});
   d.onState(({state})=>{if(state==='idle'&&listening){listening=false;paintMic()}});
   const s=cur();if(s?.c&&!s.done&&document.activeElement?.id!=='said')view==='study'?study():test()}).catch(()=>{});
-{const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(SR&&!window.claude){let rec=null,cb={};
+{const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(SR&&!window.claude&&!navigator.standalone){let rec=null,cb={};
   dict={start(){return new Promise((ok,no)=>{rec=new SR;rec.lang='en-US';rec.interimResults=true;rec.continuous=false;rec.onstart=ok;
       rec.onresult=e=>{let t='';for(const x of e.results)t+=x[0].transcript+' ';const s=cur(),f=$('said');if(s?.c&&!s.done){s.said=t.trim();if(f)f.value=s.said}};
       rec.onerror=e=>{const c=e.error;if(c==='not-allowed'||c==='service-not-allowed'||c==='audio-capture')no({code:'not_granted'});else no({code:c})};
@@ -293,7 +293,7 @@ function list(){const f=$('find').value.trim().toLowerCase();let s=0;
   $('rows').innerHTML=Q.filter(x=>!f||(x.q+x.say+x.qd+x.ad+x.a.join()).toLowerCase().includes(f)).map(x=>(x.s!==s?`<h2>${SEC[s=x.s]}</h2>`:'')+`<details data-n="${x.n}"><summary><div class="en">${x.n}. ${esc(x.q)}</div><small>${x.qd}</small></summary><div class="b"></div></details>`).join('')||'<p>چیزی پیدا نشد.</p>'}
 const entry=x=>{const c=right(x);return `<div class="row" style="margin-bottom:8px">${pb('q'+x.n,x.n,'سوال')}${c?pb(c,x.n,'جواب'):''}</div><p class="msg note"></p><div class="ans">${c?`<p class="big en">${esc(c)}</p>${DA[c]?`<p>${DA[c]}</p>`:''}`:'<p>جواب این سوال در ایالت شما فرق دارد. ایالت خود را در «خانه» انتخاب کنید.</p>'}${note(x)}${all(x)}</div>`};
 /* the phone's own Back button and swipe also lead to the home page */
-function show(v,pop){if(!pop){if(v==='home'){if(history.state?.v){history.back();return}}else if(history.state?.v)history.replaceState({v},'');else history.pushState({v},'')}
+function show(v,pop){if(v==='home'&&pop&&stale){location.reload();return}if(!pop){if(v==='home'){if(history.state?.v){history.back();return}}else if(history.state?.v)history.replaceState({v},'');else history.pushState({v},'')}
   if(v!==view){stop();hush()}view=v;if(v!=='study')$('card').innerHTML='';if(v!=='test')$('test').innerHTML='';if(v!=='home')$('state').innerHTML='';for(const s of['home','study','test','list','steps'])$(s).hidden=s!==v;document.querySelector('main').hidden=$('back').hidden=v==='home';$('pill').hidden=$('lbtn').hidden=v!=='home';document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-current',b.dataset.v===v));({study,test,list}[v]||(()=>{}))();head();sheet()}
 
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const{v,p,n,a,t,i,mode,start:go1,jump}=b.dataset;
@@ -330,7 +330,11 @@ document.addEventListener('input',e=>{const n=e.target.dataset.m;if(n){P.mine[n]
 {const box=$('inst'),own=matchMedia('(display-mode: standalone)').matches||navigator.standalone,ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1;let ev=null;
  if(!own){if(ios){box.hidden=false;box.innerHTML='<b>نصب روی آیفون</b><p>در Safari دکمهٔ Share را بزنید، بعد Add to Home Screen را بزنید.</p>'}
   addEventListener('beforeinstallprompt',e=>{e.preventDefault();ev=e;box.hidden=false;box.innerHTML='<p><b>این اپ را روی موبایل نصب کنید</b></p><button class="main" id="doinst" style="width:100%">نصب اپ</button>';$('doinst').onclick=async()=>{ev.prompt();await ev.userChoice;box.hidden=true}})}
- if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(r=>r.active.postMessage('rest')).catch(()=>{})}
+ if('serviceWorker'in navigator){
+  const sw=navigator.serviceWorker;let had=!!sw.controller;
+  /* a new version is ready: show it at once on the home page, otherwise on the next visit there */
+  sw.addEventListener('controllerchange',()=>{if(!had){had=true;return}stale=true;if(view==='home'&&$('langs').hidden)location.reload()});
+  sw.register('sw.js',{updateViaCache:'none'}).then(()=>sw.ready).then(r=>{r.active.postMessage('rest');const look=()=>r.update().catch(()=>{});look();document.addEventListener('visibilitychange',()=>{if(!document.hidden)look()})}).catch(()=>{})}}
 window.claude?.hot?.snapshot?.(()=>({view,S,T,v:4}));
 const start=d=>{if(d?.v===4){T=d.T||null;S=d.S||null;for(const s of[S,T?.s])if(s)s.busy=0}history.replaceState(null,'');show(d?.view||'home',d?.view?0:1)};
 /* languages: the page is written in Dari; lang/xx.json gives every line, question and answer in another language. Numbers in a line are written # (or {1}, {2} where the order changes) */
